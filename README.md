@@ -41,6 +41,11 @@ ends with a list of any sites that need manual review. **Run it on code
 that is under version control** (or otherwise backed up) so you can review
 the diff.
 
+**Migrated scripts require OrcFxAPI 11.7 or later.** The deprecated
+spellings still work in 11.7 (with warnings); the current spellings do
+not exist in earlier versions. Delay migrating any script that must
+still run against older OrcFxAPI installations.
+
 ## What is rewritten
 
 | Pattern in your code | Rewritten to |
