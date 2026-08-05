@@ -84,10 +84,20 @@ def test_import_later_in_file_still_enables_rewrites(tmp_path):
     assert len(changes) == 1
 
 
-def test_no_import_no_rewrites(tmp_path):
-    # Without any import of OrcFxAPI, attribute accesses on a name that
-    # happens to be spelled OrcFxAPI are left alone.
-    source = "status = OrcFxAPI.stOK\n"
+def test_canonical_name_without_import_still_rewrites(tmp_path):
+    # Engine-hosted scripts (external functions, user-defined results,
+    # post-calculation actions) receive OrcFxAPI from their host
+    # environment without importing it, so the canonical name is always
+    # treated as the module.
+    source = "def UserDefinedResults(model):\n    return OrcFxAPI.lrpNodes\n"
+    result, changes, _ = _migrateSource(source, tmp_path)
+    assert "OrcFxAPI.LineResultPoints.Nodes" in result
+    assert len(changes) == 1
+
+
+def test_other_names_without_import_are_untouched(tmp_path):
+    # A non-canonical name only becomes an alias via an import statement.
+    source = "status = ofx.stOK\n"
     result, changes, _ = _migrateSource(source, tmp_path)
     assert result == source
     assert changes == []

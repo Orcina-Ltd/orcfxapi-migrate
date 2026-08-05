@@ -20,10 +20,13 @@ What is detected only (manual fix):
 `import OrcFxAPI` and `import OrcFxAPI as <alias>` are both handled,
 wherever in the file they appear (aliases are collected in a pre-pass, so
 a use earlier in the file than the import -- e.g. an import inside a
-function -- is still rewritten). `from OrcFxAPI import <name>` is flagged
-but not rewritten -- easier to hand-edit those because the call sites use
-the bare name (which we cannot disambiguate from unrelated locals without
-scope analysis).
+function -- is still rewritten). The canonical name OrcFxAPI is rewritten
+even in files with no import at all, because engine-hosted scripts
+(external functions, user-defined results, post-calculation actions)
+receive the module from their host environment without importing it.
+`from OrcFxAPI import <name>` is flagged but not rewritten -- easier to
+hand-edit those because the call sites use the bare name (which we cannot
+disambiguate from unrelated locals without scope analysis).
 """
 
 from __future__ import annotations
@@ -90,7 +93,11 @@ class Migrator(cst.CSTTransformer):
         # functions, say) is still rewritten.
         collector = _ImportCollector()
         node.visit(collector)
-        self.aliases = collector.aliases
+        # The canonical name is always treated as the module, import or
+        # no import: engine-hosted scripts (external functions,
+        # user-defined results, post-calculation actions) receive
+        # OrcFxAPI from their host environment without importing it.
+        self.aliases = collector.aliases | {"OrcFxAPI"}
         return True
 
     def visit_ImportFrom(self, node: cst.ImportFrom) -> Optional[bool]:

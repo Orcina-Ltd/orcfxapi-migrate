@@ -56,7 +56,11 @@ the diff.
 | `obj.ObjectHandle = other.handle` (and the other `*Handle` fields) | `obj.Object = other` |
 
 `import OrcFxAPI` and `import OrcFxAPI as <alias>` are both handled; the
-alias is preserved in the rewritten output.
+alias is preserved in the rewritten output. The canonical name
+`OrcFxAPI` is rewritten even in files with no import at all, so that
+engine-hosted scripts (external functions, user-defined results,
+post-calculation actions), which receive the module from OrcaFlex
+without importing it, are migrated too.
 
 ## What is flagged for manual review
 
