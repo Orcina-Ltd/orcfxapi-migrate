@@ -36,6 +36,18 @@ def test_lf_source_stays_lf(tmp_path):
     assert work.read_bytes() == b"import OrcFxAPI\n\nstatus = OrcFxAPI.StatusCode.OK\n"
 
 
+def test_utf8_bom_is_preserved(tmp_path):
+    # LibCST swallows a leading BOM rather than round-tripping it, so
+    # the engine strips and restores it explicitly.
+    work = tmp_path / "bom.py"
+    work.write_bytes(b"\xef\xbb\xbfimport OrcFxAPI\r\n\r\nstatus = OrcFxAPI.stOK\r\n")
+    changes, _ = migrateFile(work, MIGRATIONS, dryRun=False)
+    assert len(changes) == 1
+    assert work.read_bytes() == (
+        b"\xef\xbb\xbfimport OrcFxAPI\r\n\r\nstatus = OrcFxAPI.StatusCode.OK\r\n"
+    )
+
+
 def test_dry_run_reports_but_does_not_write(tmp_path):
     original = b"import OrcFxAPI\n\nstatus = OrcFxAPI.stOK\n"
     work = tmp_path / "dry.py"

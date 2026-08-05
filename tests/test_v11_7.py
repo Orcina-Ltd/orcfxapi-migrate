@@ -63,6 +63,36 @@ def test_fixture_idempotent(case, tmp_path):
     assert _read(work) == _read(after)
 
 
+def test_import_later_in_file_still_enables_rewrites(tmp_path):
+    # An `import OrcFxAPI` anywhere in the file (e.g. inside a function
+    # near the end, as in some real-world test harnesses) must enable
+    # rewrites of uses that appear earlier in the file.
+    source = (
+        "def status():\n"
+        "    return OrcFxAPI.stOK\n"
+        "\n"
+        "\n"
+        "def load():\n"
+        "    import OrcFxAPI\n"
+        "\n"
+        "\n"
+        "load()\n"
+        "print(status())\n"
+    )
+    result, changes, _ = _migrateSource(source, tmp_path)
+    assert "OrcFxAPI.StatusCode.OK" in result
+    assert len(changes) == 1
+
+
+def test_no_import_no_rewrites(tmp_path):
+    # Without any import of OrcFxAPI, attribute accesses on a name that
+    # happens to be spelled OrcFxAPI are left alone.
+    source = "status = OrcFxAPI.stOK\n"
+    result, changes, _ = _migrateSource(source, tmp_path)
+    assert result == source
+    assert changes == []
+
+
 def test_from_import_of_legacy_name_is_flagged_not_rewritten(tmp_path):
     source = "from OrcFxAPI import stOK, Model\n\nstatus = stOK\nmodel = Model()\n"
     result, changes, detections = _migrateSource(source, tmp_path)

@@ -17,10 +17,13 @@ What is detected only (manual fix):
     for lower, upper in <expr>.ToleranceIntervals(): ...
     `from OrcFxAPI import <legacyName>` style imports of any deprecated name
 
-`import OrcFxAPI` and `import OrcFxAPI as <alias>` are both handled.
-`from OrcFxAPI import <name>` is flagged but not rewritten -- easier to
-hand-edit those because the call sites use the bare name (which we
-cannot disambiguate from unrelated locals without scope analysis).
+`import OrcFxAPI` and `import OrcFxAPI as <alias>` are both handled,
+wherever in the file they appear (aliases are collected in a pre-pass, so
+a use earlier in the file than the import -- e.g. an import inside a
+function -- is still rewritten). `from OrcFxAPI import <name>` is flagged
+but not rewritten -- easier to hand-edit those because the call sites use
+the bare name (which we cannot disambiguate from unrelated locals without
+scope analysis).
 """
 
 from __future__ import annotations
@@ -47,6 +50,23 @@ HANDLE_FIELDS: dict[str, str] = {
 }
 
 
+class _ImportCollector(cst.CSTVisitor):
+    """Collects every name the OrcFxAPI module is imported as."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.aliases: set[str] = set()
+
+    def visit_Import(self, node: cst.Import) -> Optional[bool]:
+        for alias in node.names:
+            if isinstance(alias.name, cst.Name) and alias.name.value == "OrcFxAPI":
+                if alias.asname is None:
+                    self.aliases.add("OrcFxAPI")
+                elif isinstance(alias.asname.name, cst.Name):
+                    self.aliases.add(alias.asname.name.value)
+        return None
+
+
 class Migrator(cst.CSTTransformer):
     METADATA_DEPENDENCIES = (metadata.PositionProvider,)
 
@@ -64,14 +84,14 @@ class Migrator(cst.CSTTransformer):
         except KeyError:
             return 0
 
-    def visit_Import(self, node: cst.Import) -> Optional[bool]:
-        for alias in node.names:
-            if isinstance(alias.name, cst.Name) and alias.name.value == "OrcFxAPI":
-                if alias.asname is None:
-                    self.aliases.add("OrcFxAPI")
-                elif isinstance(alias.asname.name, cst.Name):
-                    self.aliases.add(alias.asname.name.value)
-        return None
+    def visit_Module(self, node: cst.Module) -> Optional[bool]:
+        # Aliases are collected in a pre-pass so that a use of the
+        # module earlier in the file than its import (imports inside
+        # functions, say) is still rewritten.
+        collector = _ImportCollector()
+        node.visit(collector)
+        self.aliases = collector.aliases
+        return True
 
     def visit_ImportFrom(self, node: cst.ImportFrom) -> Optional[bool]:
         if not (isinstance(node.module, cst.Name) and node.module.value == "OrcFxAPI"):

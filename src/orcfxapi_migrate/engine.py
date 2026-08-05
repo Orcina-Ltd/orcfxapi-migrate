@@ -3,6 +3,7 @@ newline-preserving read/rewrite cycle, and the result records."""
 
 from __future__ import annotations
 
+import codecs
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -73,9 +74,14 @@ def migrateFile(
     # parse_module infers Module.default_newline from the source string
     # and re-renders with whatever was originally there. Going through
     # read_text would silently translate CRLF -> LF, and we would then
-    # emit LF on write even when the input was CRLF.
+    # emit LF on write even when the input was CRLF. A UTF-8 BOM must
+    # also be handled here: LibCST swallows a leading BOM rather than
+    # round-tripping it, so it is stripped before parsing and restored
+    # on write.
+    raw = path.read_bytes()
+    bom = raw.startswith(codecs.BOM_UTF8)
     try:
-        source = path.read_bytes().decode("utf-8")
+        source = raw.decode("utf-8-sig" if bom else "utf-8")
     except UnicodeDecodeError:
         print(f"{path}: not UTF-8, skipping", file=sys.stderr)
         return [], []
@@ -97,5 +103,8 @@ def migrateFile(
             source = newTree.code
 
     if changes and not dryRun:
-        path.write_bytes(source.encode("utf-8"))
+        data = source.encode("utf-8")
+        if bom:
+            data = codecs.BOM_UTF8 + data
+        path.write_bytes(data)
     return changes, detections
