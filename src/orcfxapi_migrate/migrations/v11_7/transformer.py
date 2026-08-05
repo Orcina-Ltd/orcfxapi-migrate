@@ -71,7 +71,7 @@ class _ImportCollector(cst.CSTVisitor):
 
 
 class Migrator(cst.CSTTransformer):
-    METADATA_DEPENDENCIES = (metadata.PositionProvider,)
+    METADATA_DEPENDENCIES = (metadata.PositionProvider, metadata.ScopeProvider)
 
     def __init__(self, path: Path) -> None:
         super().__init__()
@@ -86,6 +86,22 @@ class Migrator(cst.CSTTransformer):
             return pos.start.line
         except KeyError:
             return 0
+
+    def _refersToBuiltin(self, node: cst.Name) -> bool:
+        """True when a name resolves to the builtin, not a local binding."""
+        try:
+            scope = self.get_metadata(metadata.ScopeProvider, node)
+        except KeyError:
+            return True
+        if scope is None:
+            return True
+        try:
+            assignments = scope[node.value]
+        except KeyError:
+            return True
+        return all(
+            isinstance(a, metadata.BuiltinAssignment) for a in assignments
+        )
 
     def visit_Module(self, node: cst.Module) -> Optional[bool]:
         # Aliases are collected in a pre-pass so that a use of the
@@ -134,6 +150,22 @@ class Migrator(cst.CSTTransformer):
         original: cst.Attribute,
         updated: cst.Attribute,
     ) -> cst.BaseExpression:
+        # `<expr>.__dict__` on a dataclass instance no longer enumerates
+        # its fields (the new data classes use __slots__). The type of
+        # <expr> is unknowable here, so flag rather than rewrite.
+        if updated.attr.value == "__dict__":
+            self.detections.append(Detection(
+                file=self.path,
+                line=self._line(original),
+                kind="dict",
+                message=(
+                    "`.__dict__` no longer enumerates dataclass fields; "
+                    "switch to `dataclasses.fields(...)` if the object "
+                    "is an OrcFxAPI dataclass"
+                ),
+            ))
+            return updated
+
         if not isinstance(updated.value, cst.Name):
             return updated
         base = updated.value.value
@@ -183,11 +215,15 @@ class Migrator(cst.CSTTransformer):
             ))
             return updated.func.value
 
-        # `vars(<expr>)` cannot be safely autofixed without knowing
-        # the type of <expr>. Flag it for human review.
+        # `vars(<expr>)` cannot be safely autofixed without knowing the
+        # type of <expr>. Flag it for human review -- unless `vars` is
+        # shadowed by a local binding, in which case the builtin is not
+        # being called at all.
         if (isinstance(updated.func, cst.Name)
                 and updated.func.value == "vars"
-                and len(updated.args) == 1):
+                and len(updated.args) == 1
+                and isinstance(original.func, cst.Name)
+                and self._refersToBuiltin(original.func)):
             self.detections.append(Detection(
                 file=self.path,
                 line=self._line(original),

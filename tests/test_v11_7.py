@@ -153,3 +153,27 @@ def test_change_records_carry_location_and_kind(tmp_path):
     assert change.line == 3
     assert change.before == "OrcFxAPI.stOK"
     assert change.after == "OrcFxAPI.StatusCode.OK"
+
+
+def test_shadowed_vars_is_not_flagged(tmp_path):
+    # A local binding named vars means the builtin is not being called;
+    # the detector must not fire (seen in real code: a local generator
+    # named vars wrapping varDetails).
+    source = (
+        "import OrcFxAPI\n"
+        "\n"
+        "def f(obj):\n"
+        "    def vars(resultType):\n"
+        "        return obj.varDetails(resultType)\n"
+        "    return list(vars(OrcFxAPI.ResultType.TimeHistory))\n"
+    )
+    _, _, detections = _migrateSource(source, tmp_path)
+    assert detections == []
+
+
+def test_dunder_dict_is_flagged(tmp_path):
+    source = "import OrcFxAPI\n\nfields = spec.__dict__\n"
+    result, changes, detections = _migrateSource(source, tmp_path)
+    assert result == source
+    assert changes == []
+    assert [d.kind for d in detections] == ["dict"]
