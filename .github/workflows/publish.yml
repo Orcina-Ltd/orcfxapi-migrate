@@ -1,0 +1,39 @@
+name: Publish to PyPI
+
+# Tagging a release (vX.Y.Z) is the whole release process: this workflow
+# builds the sdist and wheel and publishes them to PyPI via trusted
+# publishing (OIDC; no long-lived API tokens). The PyPI project must be
+# configured to trust this repository and workflow, and the tag must
+# match the version in src/orcfxapi_migrate/__init__.py.
+
+on:
+  push:
+    tags: ["v*"]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install build
+      - run: python -m build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist/
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist/
+      - uses: pypa/gh-action-pypi-publish@release/v1

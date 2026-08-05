@@ -1,0 +1,38 @@
+[build-system]
+requires = ["hatchling>=1.26"]
+build-backend = "hatchling.build"
+
+[project]
+name = "orcfxapi-migrate"
+description = "Command-line tool that migrates OrcFxAPI Python scripts to the current API, replacing deprecated symbols with their current equivalents"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.9"
+dependencies = ["libcst>=1.1"]
+dynamic = ["version"]
+authors = [{ name = "Orcina Ltd" }]
+keywords = ["OrcFxAPI", "OrcaFlex", "OrcaWave", "migration", "codemod"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: Console",
+    "Intended Audience :: Science/Research",
+    "Programming Language :: Python :: 3",
+]
+
+[project.urls]
+Homepage = "https://github.com/Orcina-Ltd/orcfxapi-migrate"
+Issues = "https://github.com/Orcina-Ltd/orcfxapi-migrate/issues"
+
+[project.scripts]
+orcfxapi-migrate = "orcfxapi_migrate.cli:main"
+
+[project.optional-dependencies]
+dev = ["pytest"]
+
+[tool.hatch.version]
+path = "src/orcfxapi_migrate/__init__.py"
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]

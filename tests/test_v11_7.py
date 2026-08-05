@@ -1,0 +1,115 @@
+"""Fixture-pair and detection tests for the 11.7 migration step.
+
+Each `tests/fixtures/<case>_before.py` / `<case>_after.py` pair locks in
+one rewrite kind: the migrated `_before` content must equal the `_after`
+content. Line-ending differences are normalised here because git may
+check the fixtures out with either convention; newline preservation has
+its own dedicated tests in test_engine.py.
+"""
+
+from __future__ import annotations
+
+import shutil
+from pathlib import Path
+
+import pytest
+
+from orcfxapi_migrate.engine import migrateFile
+from orcfxapi_migrate.migrations import MIGRATIONS
+
+FIXTURES = Path(__file__).parent / "fixtures"
+CASES = sorted(p.name[: -len("_before.py")] for p in FIXTURES.glob("*_before.py"))
+
+
+def _normalise(text: str) -> str:
+    return text.replace("\r\n", "\n")
+
+
+def _read(path: Path) -> str:
+    return _normalise(path.read_bytes().decode("utf-8"))
+
+
+def _migrateSource(source: str, tmp_path: Path):
+    work = tmp_path / "case.py"
+    work.write_bytes(source.encode("utf-8"))
+    changes, detections = migrateFile(work, MIGRATIONS, dryRun=False)
+    return _normalise(work.read_bytes().decode("utf-8")), changes, detections
+
+
+def test_fixture_cases_are_present():
+    assert len(CASES) >= 7
+    for case in CASES:
+        assert (FIXTURES / f"{case}_after.py").is_file(), f"missing after-file for {case}"
+
+
+@pytest.mark.parametrize("case", CASES)
+def test_fixture_pair(case, tmp_path):
+    work = tmp_path / f"{case}.py"
+    shutil.copyfile(FIXTURES / f"{case}_before.py", work)
+    changes, _ = migrateFile(work, MIGRATIONS, dryRun=False)
+    assert _read(work) == _read(FIXTURES / f"{case}_after.py")
+    changed = _read(FIXTURES / f"{case}_before.py") != _read(FIXTURES / f"{case}_after.py")
+    assert bool(changes) == changed
+
+
+@pytest.mark.parametrize("case", CASES)
+def test_fixture_idempotent(case, tmp_path):
+    # Every step must be a no-op on source already in its target spelling.
+    after = FIXTURES / f"{case}_after.py"
+    work = tmp_path / f"{case}.py"
+    shutil.copyfile(after, work)
+    changes, _ = migrateFile(work, MIGRATIONS, dryRun=False)
+    assert changes == []
+    assert _read(work) == _read(after)
+
+
+def test_from_import_of_legacy_name_is_flagged_not_rewritten(tmp_path):
+    source = "from OrcFxAPI import stOK, Model\n\nstatus = stOK\nmodel = Model()\n"
+    result, changes, detections = _migrateSource(source, tmp_path)
+    assert result == source
+    assert changes == []
+    kinds = [d.kind for d in detections]
+    assert kinds == ["from-import"]
+    assert "stOK" in detections[0].message
+    # Model is a current name, so it must not be flagged.
+    assert all("Model" not in d.message for d in detections)
+
+
+def test_from_import_star_is_flagged(tmp_path):
+    source = "from OrcFxAPI import *\n"
+    result, changes, detections = _migrateSource(source, tmp_path)
+    assert result == source
+    assert changes == []
+    assert [d.kind for d in detections] == ["from-import-star"]
+
+
+def test_vars_call_is_flagged(tmp_path):
+    source = "import OrcFxAPI\n\nfields = vars(spec)\n"
+    result, changes, detections = _migrateSource(source, tmp_path)
+    assert result == source
+    assert changes == []
+    assert [d.kind for d in detections] == ["vars"]
+
+
+def test_toleranceintervals_unpacking_is_flagged(tmp_path):
+    source = (
+        "import OrcFxAPI\n"
+        "\n"
+        "for lower, upper in stats.ToleranceIntervals():\n"
+        "    print(lower, upper)\n"
+    )
+    result, changes, detections = _migrateSource(source, tmp_path)
+    assert result == source
+    assert changes == []
+    assert [d.kind for d in detections] == ["ToleranceIntervals"]
+
+
+def test_change_records_carry_location_and_kind(tmp_path):
+    source = "import OrcFxAPI\n\nstatus = OrcFxAPI.stOK\n"
+    _, changes, _ = _migrateSource(source, tmp_path)
+    assert len(changes) == 1
+    change = changes[0]
+    assert change.kind == "enum"
+    assert change.line == 3
+    assert change.before == "OrcFxAPI.stOK"
+    assert change.after == "OrcFxAPI.StatusCode.OK"

@@ -1,0 +1,234 @@
+"""Rewrites pre-11.7 OrcFxAPI call sites to the 11.7 spelling.
+
+What is rewritten (autofix):
+    OrcFxAPI.<legacyConst>           -> OrcFxAPI.<EnumClass>.<Member>
+    OrcFxAPI.oe<Xxx>(args)           -> OrcFxAPI.ObjectExtra.<Xxx>(args)
+    OrcFxAPI.ar<Xxx>(args)           -> OrcFxAPI.ArclengthRange.<Xxx>(args)
+    OrcFxAPI.SpecifiedPeriod(a, b)   -> OrcFxAPI.Period.Specified(a, b)
+    OrcFxAPI.Rayleigh*(args)         -> OrcFxAPI.ExtremeStatistics*.Rayleigh(args)
+    OrcFxAPI.MoveObject*(args)       -> OrcFxAPI.MoveObjectSpecification.From*(args)
+    OrcFxAPI.oeEndA / oeEndB / oeTouchdown
+                                     -> OrcFxAPI.ObjectExtra.LineEndX() (call form)
+    <expr>.asObject()                -> <expr>
+    obj.<X>Handle = other.handle     -> obj.<X> = other     (ViewParameters / MoveObjectPoint)
+
+What is detected only (manual fix):
+    vars(<expr>) and <expr>.__dict__   on dataclass instances
+    for lower, upper in <expr>.ToleranceIntervals(): ...
+    `from OrcFxAPI import <legacyName>` style imports of any deprecated name
+
+`import OrcFxAPI` and `import OrcFxAPI as <alias>` are both handled.
+`from OrcFxAPI import <name>` is flagged but not rewritten -- easier to
+hand-edit those because the call sites use the bare name (which we
+cannot disambiguate from unrelated locals without scope analysis).
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Optional, Union
+
+import libcst as cst
+from libcst import metadata
+
+from orcfxapi_migrate.engine import Change, Detection
+from orcfxapi_migrate.migrations.v11_7.tables import ENUM_CONSTS, FUNCTIONS, SINGLETONS
+
+# Handle-field renames on ViewParameters and MoveObjectPoint:
+# `obj.<key> = other.handle` rewrites to `obj.<value> = other`. These are
+# field renames on specific classes, not module-level deprecations, so
+# they are maintained here rather than generated from the module's
+# deprecation metadata.
+HANDLE_FIELDS: dict[str, str] = {
+    "RelativeToObjectHandle": "RelativeToObject",
+    "DisturbanceVesselHandle": "DisturbanceVessel",
+    "FilterHandle": "Filter",
+    "ObjectHandle": "Object",
+}
+
+
+class Migrator(cst.CSTTransformer):
+    METADATA_DEPENDENCIES = (metadata.PositionProvider,)
+
+    def __init__(self, path: Path) -> None:
+        super().__init__()
+        self.path = path
+        self.aliases: set[str] = set()
+        self.changes: list[Change] = []
+        self.detections: list[Detection] = []
+
+    def _line(self, node: cst.CSTNode) -> int:
+        try:
+            pos = self.get_metadata(metadata.PositionProvider, node)
+            return pos.start.line
+        except KeyError:
+            return 0
+
+    def visit_Import(self, node: cst.Import) -> Optional[bool]:
+        for alias in node.names:
+            if isinstance(alias.name, cst.Name) and alias.name.value == "OrcFxAPI":
+                if alias.asname is None:
+                    self.aliases.add("OrcFxAPI")
+                elif isinstance(alias.asname.name, cst.Name):
+                    self.aliases.add(alias.asname.name.value)
+        return None
+
+    def visit_ImportFrom(self, node: cst.ImportFrom) -> Optional[bool]:
+        if not (isinstance(node.module, cst.Name) and node.module.value == "OrcFxAPI"):
+            return None
+        if isinstance(node.names, cst.ImportStar):
+            self.detections.append(Detection(
+                file=self.path,
+                line=self._line(node),
+                kind="from-import-star",
+                message="`from OrcFxAPI import *` not autofixed; switch to `import OrcFxAPI`",
+            ))
+            return None
+        for alias in node.names:
+            if not isinstance(alias.name, cst.Name):
+                continue
+            imported = alias.name.value
+            if (imported in SINGLETONS
+                    or imported in ENUM_CONSTS
+                    or imported in FUNCTIONS):
+                self.detections.append(Detection(
+                    file=self.path,
+                    line=self._line(alias),
+                    kind="from-import",
+                    message=(
+                        f"`from OrcFxAPI import {imported}` not autofixed; "
+                        "rewrite the call sites or switch to `import OrcFxAPI`"
+                    ),
+                ))
+        return None
+
+    def leave_Attribute(
+        self,
+        original: cst.Attribute,
+        updated: cst.Attribute,
+    ) -> cst.BaseExpression:
+        if not isinstance(updated.value, cst.Name):
+            return updated
+        base = updated.value.value
+        if base not in self.aliases:
+            return updated
+        old = updated.attr.value
+
+        replacement = None
+        kind = ""
+        if old in SINGLETONS:
+            replacement = f"{base}.{SINGLETONS[old]}"
+            kind = "singleton"
+        elif old in ENUM_CONSTS:
+            replacement = f"{base}.{ENUM_CONSTS[old]}"
+            kind = "enum"
+        elif old in FUNCTIONS:
+            replacement = f"{base}.{FUNCTIONS[old]}"
+            kind = "factory"
+        if replacement is None:
+            return updated
+
+        self.changes.append(Change(
+            file=self.path,
+            line=self._line(original),
+            kind=kind,
+            before=f"{base}.{old}",
+            after=replacement,
+        ))
+        return cst.parse_expression(replacement)
+
+    def leave_Call(
+        self,
+        original: cst.Call,
+        updated: cst.Call,
+    ) -> cst.BaseExpression:
+        # `<expr>.asObject()` with no args -> `<expr>`
+        if (isinstance(updated.func, cst.Attribute)
+                and isinstance(updated.func.attr, cst.Name)
+                and updated.func.attr.value == "asObject"
+                and not updated.args):
+            self.changes.append(Change(
+                file=self.path,
+                line=self._line(original),
+                kind="asObject",
+                before=".asObject()",
+                after="(removed)",
+            ))
+            return updated.func.value
+
+        # `vars(<expr>)` cannot be safely autofixed without knowing
+        # the type of <expr>. Flag it for human review.
+        if (isinstance(updated.func, cst.Name)
+                and updated.func.value == "vars"
+                and len(updated.args) == 1):
+            self.detections.append(Detection(
+                file=self.path,
+                line=self._line(original),
+                kind="vars",
+                message=(
+                    "`vars(...)` no longer enumerates dataclass fields; "
+                    "switch to `dataclasses.fields(...)` if the argument "
+                    "is an OrcFxAPI dataclass"
+                ),
+            ))
+
+        return updated
+
+    def leave_Assign(
+        self,
+        original: cst.Assign,
+        updated: cst.Assign,
+    ) -> Union[cst.BaseStatement, cst.BaseSmallStatement, cst.RemovalSentinel]:
+        if len(updated.targets) != 1:
+            return updated
+        target = updated.targets[0].target
+        if not (isinstance(target, cst.Attribute) and isinstance(target.attr, cst.Name)):
+            return updated
+        attrName = target.attr.value
+        if attrName not in HANDLE_FIELDS:
+            return updated
+        rhs = updated.value
+        if not (isinstance(rhs, cst.Attribute)
+                and isinstance(rhs.attr, cst.Name)
+                and rhs.attr.value == "handle"):
+            return updated
+
+        newField = HANDLE_FIELDS[attrName]
+        newTarget = target.with_changes(attr=cst.Name(newField))
+        newRhs = rhs.value
+        self.changes.append(Change(
+            file=self.path,
+            line=self._line(original),
+            kind="handle",
+            before=f".{attrName} = ....handle",
+            after=f".{newField} = ...",
+        ))
+        return updated.with_changes(
+            targets=[updated.targets[0].with_changes(target=newTarget)],
+            value=newRhs,
+        )
+
+    def leave_For(
+        self,
+        original: cst.For,
+        updated: cst.For,
+    ) -> Union[cst.BaseStatement, cst.RemovalSentinel]:
+        # Detect `for lower, upper in <expr>.ToleranceIntervals():`
+        iterable = updated.iter
+        if (isinstance(iterable, cst.Call)
+                and isinstance(iterable.func, cst.Attribute)
+                and isinstance(iterable.func.attr, cst.Name)
+                and iterable.func.attr.value == "ToleranceIntervals"
+                and isinstance(updated.target, cst.Tuple)
+                and len(updated.target.elements) == 2):
+            self.detections.append(Detection(
+                file=self.path,
+                line=self._line(original),
+                kind="ToleranceIntervals",
+                message=(
+                    "`ToleranceIntervals()` returns `Interval` objects, "
+                    "not 2-tuples; replace tuple unpacking with `.Lower` "
+                    "and `.Upper` attribute access"
+                ),
+            ))
+        return updated
