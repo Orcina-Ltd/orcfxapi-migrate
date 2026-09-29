@@ -16,6 +16,7 @@ What is detected only (manual fix):
     vars(<expr>) and <expr>.__dict__   on dataclass instances
     for lower, upper in <expr>.ToleranceIntervals(): ...
     `from OrcFxAPI import <legacyName>` style imports of any deprecated name
+    OrcFxAPI.<removedName>, and imports of it (SolveEquation and its parameters)
 
 `import OrcFxAPI` and `import OrcFxAPI as <alias>` are both handled,
 wherever in the file they appear (aliases are collected in a pre-pass, so
@@ -52,6 +53,13 @@ HANDLE_FIELDS: dict[str, str] = {
     "ObjectHandle": "Object",
 }
 
+# Names removed outright, with no 11.7 spelling to rewrite to. The module
+# no longer carries them, so they cannot be generated from its metadata.
+REMOVED: dict[str, str] = {
+    "SolveEquation": "use a standard solver such as scipy.optimize.newton or scipy.optimize.brentq",
+    "SolveEquationParameters": "pass the equivalent options to the replacement solver",
+}
+
 
 class _ImportCollector(cst.CSTVisitor):
     """Collects every name the OrcFxAPI module is imported as."""
@@ -86,6 +94,14 @@ class Migrator(cst.CSTTransformer):
             return pos.start.line
         except KeyError:
             return 0
+
+    def _removed(self, node: cst.CSTNode, name: str) -> Detection:
+        return Detection(
+            file=self.path,
+            line=self._line(node),
+            kind="removed",
+            message=f"`{name}` was removed in 11.7; {REMOVED[name]}",
+        )
 
     def _refersToBuiltin(self, node: cst.Name) -> bool:
         """True when a name resolves to the builtin, not a local binding."""
@@ -131,7 +147,9 @@ class Migrator(cst.CSTTransformer):
             if not isinstance(alias.name, cst.Name):
                 continue
             imported = alias.name.value
-            if (imported in SINGLETONS
+            if imported in REMOVED:
+                self.detections.append(self._removed(alias, imported))
+            elif (imported in SINGLETONS
                     or imported in ENUM_CONSTS
                     or imported in FUNCTIONS):
                 self.detections.append(Detection(
@@ -172,6 +190,9 @@ class Migrator(cst.CSTTransformer):
         if base not in self.aliases:
             return updated
         old = updated.attr.value
+        if old in REMOVED:
+            self.detections.append(self._removed(original, old))
+            return updated
 
         replacement = None
         kind = ""

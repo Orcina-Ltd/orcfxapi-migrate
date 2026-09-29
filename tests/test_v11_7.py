@@ -115,6 +115,28 @@ def test_from_import_of_legacy_name_is_flagged_not_rewritten(tmp_path):
     assert all("Model" not in d.message for d in detections)
 
 
+def test_removed_names_are_flagged_not_rewritten(tmp_path):
+    source = (
+        "import OrcFxAPI\n"
+        "\n"
+        "params = OrcFxAPI.SolveEquationParameters()\n"
+        "x = OrcFxAPI.SolveEquation(f, 0.0, 1.0, params)\n"
+    )
+    result, changes, detections = _migrateSource(source, tmp_path)
+    assert result == source
+    assert changes == []
+    assert [(d.kind, d.line) for d in detections] == [("removed", 3), ("removed", 4)]
+    assert "scipy.optimize" in detections[1].message
+
+
+def test_from_import_of_removed_name_is_flagged(tmp_path):
+    source = "from OrcFxAPI import SolveEquation\n"
+    result, changes, detections = _migrateSource(source, tmp_path)
+    assert result == source
+    assert changes == []
+    assert [d.kind for d in detections] == ["removed"]
+
+
 def test_from_import_star_is_flagged(tmp_path):
     source = "from OrcFxAPI import *\n"
     result, changes, detections = _migrateSource(source, tmp_path)

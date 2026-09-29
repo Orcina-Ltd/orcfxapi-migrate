@@ -80,6 +80,9 @@ attempted:
   bare, it cannot be safely distinguished from an unrelated local without
   scope analysis. Rewrite those call sites by hand, or switch the file to
   `import OrcFxAPI` and rerun.
+- `SolveEquation` and `SolveEquationParameters` — removed in 11.7, with no
+  replacement in OrcFxAPI; use a standard solver such as
+  `scipy.optimize.newton` or `scipy.optimize.brentq`.
 
 ## Development
 
