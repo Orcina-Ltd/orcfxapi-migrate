@@ -76,6 +76,12 @@ attempted:
   instances; if `<expr>` is one, switch to `dataclasses.fields(...)`.
 - `for lower, upper in <expr>.ToleranceIntervals():` — the method now
   yields `Interval` objects rather than 2-tuples; use `.Lower` / `.Upper`.
+- `<expr>.Upper == OrcFxAPI.OrcinaUndefinedReal()`, and the same for the
+  other range graph curves (`Min`, `Max`, `Mean`, `StdDev`, `Lower`),
+  with `!=`, with an index, or as the arguments of a call such as
+  `assertEqual` or `numpy.isclose` — a curve that does not apply to the variable is
+  now `None` rather than an array of `OrcinaUndefinedReal()`, so the
+  comparison silently changes its answer; test the curve with `is None`.
 - `from OrcFxAPI import <legacyName>` — once a legacy name is imported
   bare, it cannot be safely distinguished from an unrelated local without
   scope analysis. Rewrite those call sites by hand, or switch the file to

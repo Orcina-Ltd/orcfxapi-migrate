@@ -166,6 +166,40 @@ def test_toleranceintervals_unpacking_is_flagged(tmp_path):
     assert [d.kind for d in detections] == ["ToleranceIntervals"]
 
 
+def test_range_graph_curve_compared_with_undefined_is_flagged(tmp_path):
+    source = (
+        "import OrcFxAPI as ofx\n"
+        "from OrcFxAPI import OrcinaUndefinedReal\n"
+        "\n"
+        "a = rg.Upper[i] == ofx.OrcinaUndefinedReal()\n"
+        "b = OrcinaUndefinedReal() != line.RangeGraph(name).Lower\n"
+        "c = rg.StdDev == OrcFxAPI.OrcinaUndefinedReal()\n"
+        "self.assertEqual(ofx.OrcinaUndefinedReal(), rg.Min[index])\n"
+        "d = numpy.all(rg.Max != OrcinaUndefinedReal())\n"
+    )
+    result, changes, detections = _migrateSource(source, tmp_path)
+    assert result == source
+    assert changes == []
+    assert [(d.kind, d.line) for d in detections] == [("RangeGraph", line) for line in (4, 5, 6, 7, 8)]
+
+
+def test_unrelated_comparisons_are_not_flagged(tmp_path):
+    # Interval.Lower and friends share the curve names, so a comparison
+    # is flagged only when the other side is the undefined value.
+    source = (
+        "import OrcFxAPI\n"
+        "\n"
+        "a = interval.Lower == 0.0\n"
+        "b = x == OrcFxAPI.OrcinaUndefinedReal()\n"
+        "c = rg.Upper is None\n"
+        "d = rg.Upper < OrcFxAPI.OrcinaUndefinedReal()\n"
+        "self.assertEqual(interval.Lower, 0.0)\n"
+        "self.assertEqual(x, OrcFxAPI.OrcinaUndefinedReal())\n"
+    )
+    _, _, detections = _migrateSource(source, tmp_path)
+    assert detections == []
+
+
 def test_change_records_carry_location_and_kind(tmp_path):
     source = "import OrcFxAPI\n\nstatus = OrcFxAPI.stOK\n"
     _, changes, _ = _migrateSource(source, tmp_path)

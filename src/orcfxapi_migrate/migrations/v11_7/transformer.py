@@ -15,6 +15,7 @@ What is rewritten (autofix):
 What is detected only (manual fix):
     vars(<expr>) and <expr>.__dict__   on dataclass instances
     for lower, upper in <expr>.ToleranceIntervals(): ...
+    <expr>.<RangeGraphCurve> == OrcinaUndefinedReal()   (or !=, indexed, or as call arguments)
     `from OrcFxAPI import <legacyName>` style imports of any deprecated name
     OrcFxAPI.<removedName>, and imports of it (SolveEquation and its parameters)
 
@@ -59,6 +60,10 @@ REMOVED: dict[str, str] = {
     "SolveEquation": "use a standard solver such as scipy.optimize.newton or scipy.optimize.brentq",
     "SolveEquationParameters": "pass the equivalent options to the replacement solver",
 }
+
+# RangeGraphResult curves, which are None from 11.7 where they do not apply
+# to the variable, rather than arrays filled with OrcinaUndefinedReal().
+RANGE_GRAPH_CURVES = {"Min", "Max", "Mean", "StdDev", "Upper", "Lower"}
 
 
 class _ImportCollector(cst.CSTVisitor):
@@ -256,6 +261,11 @@ class Migrator(cst.CSTTransformer):
                 ),
             ))
 
+        # Calls such as assertEqual(OrcinaUndefinedReal(), rg.Upper[i])
+        # and numpy.isclose make the same comparison.
+        if self._comparesCurveWithUndefined([arg.value for arg in original.args]):
+            self.detections.append(self._rangeGraph(original))
+
         return updated
 
     def leave_Assign(
@@ -291,6 +301,56 @@ class Migrator(cst.CSTTransformer):
             targets=[updated.targets[0].with_changes(target=newTarget)],
             value=newRhs,
         )
+
+    def _isUndefinedReal(self, node: cst.BaseExpression) -> bool:
+        if not isinstance(node, cst.Call):
+            return False
+        func = node.func
+        if isinstance(func, cst.Name):
+            return func.value == "OrcinaUndefinedReal"
+        return (isinstance(func, cst.Attribute)
+                and isinstance(func.value, cst.Name)
+                and func.value.value in self.aliases
+                and func.attr.value == "OrcinaUndefinedReal")
+
+    @staticmethod
+    def _isRangeGraphCurve(node: cst.BaseExpression) -> bool:
+        if isinstance(node, cst.Subscript):
+            node = node.value
+        return isinstance(node, cst.Attribute) and node.attr.value in RANGE_GRAPH_CURVES
+
+    def _comparesCurveWithUndefined(self, operands: list[cst.BaseExpression]) -> bool:
+        # Comparing a curve that is now None with the undefined value
+        # gives a different answer silently, unlike indexing it, which
+        # raises. The type of <expr> is unknowable here, so the undefined
+        # value is what marks the comparison as a range graph check.
+        return (any(self._isUndefinedReal(node) for node in operands)
+                and any(self._isRangeGraphCurve(node) for node in operands))
+
+    def _rangeGraph(self, node: cst.CSTNode) -> Detection:
+        return Detection(
+            file=self.path,
+            line=self._line(node),
+            kind="RangeGraph",
+            message=(
+                "a range graph curve that does not apply to the variable "
+                "is now `None`, not an array of `OrcinaUndefinedReal()`; "
+                "test it with `is None`"
+            ),
+        )
+
+    def leave_Comparison(
+        self,
+        original: cst.Comparison,
+        updated: cst.Comparison,
+    ) -> cst.BaseExpression:
+        operands = [original.left] + [target.comparator for target in original.comparisons]
+        for index, target in enumerate(original.comparisons):
+            if (isinstance(target.operator, (cst.Equal, cst.NotEqual))
+                    and self._comparesCurveWithUndefined(operands[index:index + 2])):
+                self.detections.append(self._rangeGraph(original))
+                break
+        return updated
 
     def leave_For(
         self,
