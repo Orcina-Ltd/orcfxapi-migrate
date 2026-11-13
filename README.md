@@ -3,7 +3,7 @@
 Command-line tool that migrates OrcFxAPI Python scripts to the current API,
 replacing deprecated symbols with their current equivalents.
 
-OrcFxAPI 11.7 modernised the Python interface: module-level integer
+OrcFxAPI 12.0 modernised the Python interface: module-level integer
 constants became enums, free factory functions became classmethods, and a
 handful of other spellings changed. Existing scripts keep working, but emit
 `OrcFxAPIDeprecationWarning`. This tool mechanically rewrites a codebase to
@@ -41,8 +41,8 @@ ends with a list of any sites that need manual review. **Run it on code
 that is under version control** (or otherwise backed up) so you can review
 the diff.
 
-**Migrated scripts require OrcFxAPI 11.7 or later.** The deprecated
-spellings still work in 11.7 (with warnings); the current spellings do
+**Migrated scripts require OrcFxAPI 12.0 or later.** The deprecated
+spellings still work in 12.0 (with warnings); the current spellings do
 not exist in earlier versions. Delay migrating any script that must
 still run against older OrcFxAPI installations.
 
@@ -86,7 +86,7 @@ attempted:
   bare, it cannot be safely distinguished from an unrelated local without
   scope analysis. Rewrite those call sites by hand, or switch the file to
   `import OrcFxAPI` and rerun.
-- `SolveEquation` and `SolveEquationParameters` — removed in 11.7, with no
+- `SolveEquation` and `SolveEquationParameters` — removed in 12.0, with no
   replacement in OrcFxAPI; use a standard solver such as
   `scipy.optimize.newton` or `scipy.optimize.brentq`.
 
@@ -96,7 +96,7 @@ Repository layout:
 
 - `src/orcfxapi_migrate/engine.py` — file walking and the
   newline-preserving rewrite cycle, shared by all migration steps.
-- `src/orcfxapi_migrate/migrations/v11_7/` — the 11.7 migration step:
+- `src/orcfxapi_migrate/migrations/v12_0/` — the 12.0 migration step:
   `transformer.py` (the rewrite rules) and `tables.py` (the frozen rename
   tables — generated, do not edit).
 - `scripts/generate_tables.py` — regenerates `tables.py` from the

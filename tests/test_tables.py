@@ -4,10 +4,10 @@ These are the tripwire against regenerating the tables from an OrcFxAPI
 module whose deprecation metadata has been emptied or reshaped (for
 example after the deprecation shims are eventually removed from
 OrcFxAPI.py): the frozen tables in this package must keep describing the
-full 11.7 rename set forever, whatever later OrcFxAPI versions remember.
+full 12.0 rename set forever, whatever later OrcFxAPI versions remember.
 """
 
-from orcfxapi_migrate.migrations.v11_7.tables import ENUM_CONSTS, FUNCTIONS, SINGLETONS
+from orcfxapi_migrate.migrations.v12_0.tables import ENUM_CONSTS, FUNCTIONS, SINGLETONS
 
 
 def test_table_sizes():

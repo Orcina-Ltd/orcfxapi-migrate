@@ -1,4 +1,4 @@
-"""Fixture-pair and detection tests for the 11.7 migration step.
+"""Fixture-pair and detection tests for the 12.0 migration step.
 
 Each `tests/fixtures/<case>_before.py` / `<case>_after.py` pair locks in
 one rewrite kind: the migrated `_before` content must equal the `_after`

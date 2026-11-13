@@ -1,4 +1,4 @@
-"""Rewrites pre-11.7 OrcFxAPI call sites to the 11.7 spelling.
+"""Rewrites pre-12.0 OrcFxAPI call sites to the 12.0 spelling.
 
 What is rewritten (autofix):
     OrcFxAPI.<legacyConst>           -> OrcFxAPI.<EnumClass>.<Member>
@@ -40,7 +40,7 @@ import libcst as cst
 from libcst import metadata
 
 from orcfxapi_migrate.engine import Change, Detection
-from orcfxapi_migrate.migrations.v11_7.tables import ENUM_CONSTS, FUNCTIONS, SINGLETONS
+from orcfxapi_migrate.migrations.v12_0.tables import ENUM_CONSTS, FUNCTIONS, SINGLETONS
 
 # Handle-field renames on ViewParameters and MoveObjectPoint:
 # `obj.<key> = other.handle` rewrites to `obj.<value> = other`. These are
@@ -54,14 +54,14 @@ HANDLE_FIELDS: dict[str, str] = {
     "ObjectHandle": "Object",
 }
 
-# Names removed outright, with no 11.7 spelling to rewrite to. The module
+# Names removed outright, with no 12.0 spelling to rewrite to. The module
 # no longer carries them, so they cannot be generated from its metadata.
 REMOVED: dict[str, str] = {
     "SolveEquation": "use a standard solver such as scipy.optimize.newton or scipy.optimize.brentq",
     "SolveEquationParameters": "pass the equivalent options to the replacement solver",
 }
 
-# RangeGraphResult curves, which are None from 11.7 where they do not apply
+# RangeGraphResult curves, which are None from 12.0 where they do not apply
 # to the variable, rather than arrays filled with OrcinaUndefinedReal().
 RANGE_GRAPH_CURVES = {"Min", "Max", "Mean", "StdDev", "Upper", "Lower"}
 
@@ -105,7 +105,7 @@ class Migrator(cst.CSTTransformer):
             file=self.path,
             line=self._line(node),
             kind="removed",
-            message=f"`{name}` was removed in 11.7; {REMOVED[name]}",
+            message=f"`{name}` was removed in 12.0; {REMOVED[name]}",
         )
 
     def _refersToBuiltin(self, node: cst.Name) -> bool:
